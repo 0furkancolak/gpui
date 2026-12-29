@@ -79,6 +79,8 @@ async fn exercise_display(platform: &LinuxPlatform, cx: &mut AsyncApp) {
     if compositor == "X11" {
         check_selection(cx);
         #[cfg(feature = "x11")]
+        check_pixels(cx).await;
+        #[cfg(feature = "x11")]
         check_input_region(handle, cx);
         check_pointer(handle, &mut received, cx).await;
         #[cfg(feature = "x11")]
@@ -91,6 +93,49 @@ async fn exercise_display(platform: &LinuxPlatform, cx: &mut AsyncApp) {
         .update(cx, |_, window, _| window.remove_window())
         .unwrap();
     compose::check(cx).await;
+}
+
+#[cfg(feature = "x11")]
+struct Solid;
+
+#[cfg(feature = "x11")]
+impl Render for Solid {
+    fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        window.request_animation_frame();
+        div().size_full().bg(gpui::white())
+    }
+}
+
+// Presenting can succeed although the server rejects every frame, so read the window back.
+#[cfg(feature = "x11")]
+async fn check_pixels(cx: &mut AsyncApp) {
+    use x11rb::protocol::xproto::{ConnectionExt as _, ImageFormat};
+
+    let (connection, _) = x11rb::connect(None).unwrap();
+    let handle = open_window(cx, point(px(440.), px(40.)), |_| Solid).await;
+    let id = x11_window(handle, cx).parse().unwrap();
+    loop {
+        let image = connection
+            .get_image(ImageFormat::Z_PIXMAP, id, 100, 100, 1, 1, !0)
+            .unwrap()
+            .reply()
+            .unwrap();
+        if image.data[..3] == [0xff; 3] {
+            break;
+        }
+        let (send, next_frame) = oneshot::channel();
+        handle
+            .update(cx, |_, window, _| {
+                window.on_next_frame(move |_, _| {
+                    let _ = send.send(());
+                });
+            })
+            .unwrap();
+        next_frame.await.unwrap();
+    }
+    handle
+        .update(cx, |_, window, _| window.remove_window())
+        .unwrap();
 }
 
 #[cfg(feature = "x11")]
