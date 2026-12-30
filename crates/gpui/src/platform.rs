@@ -93,7 +93,7 @@ use anyhow::Result;
 #[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "illumos"))]
 use anyhow::bail;
 use futures::channel::oneshot;
-use gpui_scheduler::{Instant, Runnable, RunnableMeta};
+use gpui_scheduler::{Instant, ParkGuard, Runnable, RunnableMeta};
 use gpui_util::collections::FxHashMap;
 use raw_window_handle::{HasDisplayHandle, HasWindowHandle};
 use schemars::JsonSchema;
@@ -1760,9 +1760,6 @@ fn run_blocking(runnable: RunnableVariant) {
 }
 
 #[doc(hidden)]
-pub type TimerResolutionGuard = gpui_util::Deferred<Box<dyn FnOnce() + Send>>;
-
-#[doc(hidden)]
 pub enum TasksIncluded {
     OnlyCompleted,
     CompletedAndRunning,
@@ -1782,17 +1779,7 @@ pub trait PlatformDispatcher: Send + Sync {
         }
     }
 
-    fn dispatch_on_main_thread(&self, runnable: RunnableVariant, priority: Priority);
     fn dispatch_after(&self, duration: Duration, runnable: RunnableVariant);
-
-    fn dispatch_on_main_thread_when_idle(
-        &self,
-        runnable: RunnableVariant,
-        timeout: Option<Duration>,
-    ) {
-        let _ = timeout;
-        self.dispatch_on_main_thread(runnable, Priority::Low);
-    }
 
     fn idle_time_remaining(&self) -> Option<Duration> {
         None
@@ -1811,8 +1798,8 @@ pub trait PlatformDispatcher: Send + Sync {
         Instant::now()
     }
 
-    fn increase_timer_resolution(&self) -> TimerResolutionGuard {
-        gpui_util::defer(Box::new(|| {}))
+    fn increase_timer_resolution(&self) -> Option<ParkGuard> {
+        None
     }
 }
 
